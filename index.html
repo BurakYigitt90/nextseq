@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Pattern Core</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131822;
+      --card: #1a2130;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --err: #ef4444;
+      --gold: #f59e0b;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .pill {
+      background: var(--panel);
+      border: 1px solid #242e42;
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .pill strong { color: var(--text); }
+    .streak strong { color: var(--gold); }
+    .main {
+      margin: auto 0;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .meta {
+      text-align: center;
+      font-size: 12px;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+    .seq {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+    }
+    .node {
+      background: var(--card);
+      border: 1px solid #2a354b;
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 20px;
+      font-weight: 700;
+      min-width: 58px;
+      text-align: center;
+    }
+    .node.target {
+      border-style: dashed;
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .display {
+      background: var(--panel);
+      border: 1px solid #273247;
+      border-radius: 14px;
+      padding: 14px;
+      font-size: 26px;
+      font-weight: 700;
+      text-align: center;
+      min-height: 60px;
+      letter-spacing: .04em;
+    }
+    .msg {
+      text-align: center;
+      min-height: 22px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .msg.ok { color: var(--ok); }
+    .msg.err { color: var(--err); }
+    .actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    button {
+      border: 0;
+      border-radius: 12px;
+      padding: 14px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-hint { background: #222c3f; color: var(--text); }
+    .btn-check { background: var(--accent); color: #061018; }
+    .keypad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .key { background: var(--panel); color: var(--text); border: 1px solid #242e42; font-size: 20px; }
+    .key.sub { font-size: 14px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div class="pill">Skor: <strong id="score">0</strong></div>
+    <div class="pill streak">Seri: <strong id="streak">0</strong> (x<span id="mult">1</span>)</div>
+    <div class="pill">Zen</div>
+  </div>
+
+  <div class="main">
+    <div class="meta" id="ruleName">Örüntü</div>
+    <div class="seq" id="seqBox"></div>
+    <div class="display" id="inputBox">—</div>
+    <div class="msg" id="msgBox">Sıradaki sayıyı gir.</div>
+    <div class="actions">
+      <button class="btn-hint" id="hintBtn">İpucu (Reklam)</button>
+      <button class="btn-check" id="checkBtn">Kontrol Et</button>
+    </div>
+    <div class="keypad" id="keypad"></div>
+  </div>
+
+  <script>
+    const TEST_IDS = {
+      interstitial: 'ca-app-pub-3940256099942544/1033173712',
+      rewarded: 'ca-app-pub-3940256099942544/5224354917'
+    };
+
+    window.AdBridge = window.AdBridge || {
+      showInterstitial(cb) { if (cb) cb(); },
+      showRewarded(onReward) { if (onReward) onReward(); }
+    };
+
+    const state = {
+      score: Number(localStorage.getItem('pc_score') || 0),
+      streak: 0,
+      roundsSinceAd: 0,
+      input: '',
+      current: null
+    };
+
+    function lookAndSayNext(s) {
+      let out = '', i = 0;
+      while (i < s.length) {
+        let j = i;
+        while (j < s.length && s[j] === s[i]) j++;
+        out += String(j - i) + s[i];
+        i = j;
+      }
+      return out;
+    }
+
+    function digitSumNext(n) {
+      const sum = String(n).split('').reduce((a, b) => a + Number(b), 0);
+      return n + sum;
+    }
+
+    function reverseAddNext(n) {
+      const rev = Number(String(n).split('').reverse().join(''));
+      return n + rev;
+    }
+
+    function modClockNext(start, step, mod, idx) {
+      return (start + step * idx) % mod;
+    }
+
+    function buildPuzzle() {
+      const pick = Math.floor(Math.random() * 4);
+      if (pick === 0) {
+        const items = ['1', '11', '21', '1211', '111221'];
+        return { rule: 'Bak ve Söyle', hint: 'Rakamları sayıp yanına yaz.', seq: items, answer: lookAndSayNext(items.at(-1)) };
+      }
+      if (pick === 1) {
+        let cur = 12 + Math.floor(Math.random() * 20);
+        const seq = [cur];
+        for (let i = 0; i < 3; i++) { cur = digitSumNext(cur); seq.push(cur); }
+        return { rule: 'Rakam Toplamı', hint: 'Önceki sayıya rakamlarının toplamını ekle.', seq: seq.map(String), answer: String(digitSumNext(cur)) };
+      }
+      if (pick === 2) {
+        let cur = 14 + Math.floor(Math.random() * 25);
+        const seq = [cur];
+        for (let i = 0; i < 2; i++) { cur = reverseAddNext(cur); seq.push(cur); }
+        return { rule: 'Tersle ve Topla', hint: 'Sayıyı ters çevirip kendisine ekle.', seq: seq.map(String), answer: String(reverseAddNext(cur)) };
+      }
+      const mod = 12;
+      const start = Math.floor(Math.random() * mod);
+      const step = [3, 5, 7][Math.floor(Math.random() * 3)];
+      const seq = [0, 1, 2, 3].map(i => String(modClockNext(start, step, mod, i)));
+      return { rule: 'Modüler Saat (mod 12)', hint: `Her adımda +${step} ekle, 12'ye göre mod al.`, seq, answer: String(modClockNext(start, step, mod, 4)) };
+    }
+
+    function multiplier() {
+      return Math.min(5, 1 + Math.floor(state.streak / 3));
+    }
+
+    function render() {
+      document.getElementById('score').textContent = state.score;
+      document.getElementById('streak').textContent = state.streak;
+      document.getElementById('mult').textContent = multiplier();
+      document.getElementById('ruleName').textContent = state.current.rule;
+      document.getElementById('inputBox').textContent = state.input || '—';
+
+      const box = document.getElementById('seqBox');
+      box.innerHTML = '';
+      state.current.seq.forEach(v => {
+        const d = document.createElement('div');
+        d.className = 'node';
+        d.textContent = v;
+        box.appendChild(d);
+      });
+      const t = document.createElement('div');
+      t.className = 'node target';
+      t.textContent = '?';
+      box.appendChild(t);
+    }
+
+    function setMsg(text, cls = '') {
+      const m = document.getElementById('msgBox');
+      m.textContent = text;
+      m.className = 'msg ' + cls;
+    }
+
+    function nextRound() {
+      state.input = '';
+      state.current = buildPuzzle();
+      render();
+    }
+
+    function checkAnswer() {
+      if (!state.input) return;
+      if (state.input === state.current.answer) {
+        state.streak += 1;
+        state.score += 10 * multiplier();
+        localStorage.setItem('pc_score', String(state.score));
+        setMsg('Doğru. Seri devam ediyor.', 'ok');
+        state.roundsSinceAd += 1;
+        if (state.roundsSinceAd >= 5) {
+          state.roundsSinceAd = 0;
+          window.AdBridge.showInterstitial(nextRound);
+        } else {
+          setTimeout(nextRound, 450);
+        }
+      } else {
+        state.streak = 0;
+        render();
+        setMsg(`Yanlış. Beklenen: ${state.current.answer}`, 'err');
+      }
+    }
+
+    function buildKeypad() {
+      const kp = document.getElementById('keypad');
+      const keys = ['1','2','3','4','5','6','7','8','9','Sil','0','Temiz'];
+      keys.forEach(k => {
+        const b = document.createElement('button');
+        b.className = 'key' + (isNaN(Number(k)) ? ' sub' : '');
+        b.textContent = k;
+        b.onclick = () => {
+          if (k === 'Sil') state.input = state.input.slice(0, -1);
+          else if (k === 'Temiz') state.input = '';
+          else if (state.input.length < 12) state.input += k;
+          render();
+        };
+        kp.appendChild(b);
+      });
+    }
+
+    document.getElementById('checkBtn').onclick = checkAnswer;
+    document.getElementById('hintBtn').onclick = () => {
+      window.AdBridge.showRewarded(() => setMsg('İpucu: ' + state.current.hint, 'ok'));
+    };
+
+    buildKeypad();
+    nextRound();
+  </script>
+</body>
+</html>
