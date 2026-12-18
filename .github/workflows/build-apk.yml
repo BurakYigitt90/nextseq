@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: 22
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
@@ -30,34 +30,61 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Decode signing keystore
-        if: env.KEYSTORE_BASE64 != ''
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-        run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/nextseq-release.keystore
-
-      - name: Build Signed Release APK & AAB
+      - name: Decode signing keystore & wire release signing
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_KEY_PASSWORD: ${{ secrets.KEY_KEY_PASSWORD }}
         run: |
+          set -e
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/nextseq-release.keystore
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+
+          gradle_path = Path("android/app/build.gradle")
+          txt = gradle_path.read_text(encoding="utf-8")
+          alias = os.environ["KEY_ALIAS"]
+          store_pw = os.environ["KEY_STORE_PASSWORD"]
+          key_pw = os.environ["KEY_KEY_PASSWORD"]
+
+          signing_block = f"""
+          signingConfigs {{
+              release {{
+                  storeFile file('nextseq-release.keystore')
+                  storePassword '{store_pw}'
+                  keyAlias '{alias}'
+                  keyPassword '{key_pw}'
+              }}
+          }}
+          """
+          if "buildTypes {" in txt and "signingConfigs {" not in txt:
+              txt = txt.replace("buildTypes {", signing_block + "\n    buildTypes {", 1)
+          txt = txt.replace(
+              "release {\n            minifyEnabled false",
+              "release {\n            signingConfig signingConfigs.release\n            minifyEnabled false",
+          )
+          gradle_path.write_text(txt, encoding="utf-8")
+          PY
+
+      - name: Build Signed Release APK & AAB
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        run: |
           cd android
           chmod +x gradlew
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            ./gradlew assembleRelease bundleRelease \
-              -Pandroid.injected.signing.store.file=app/nextseq-release.keystore \
-              -Pandroid.injected.signing.store.password="$KEY_STORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_KEY_PASSWORD"
-          else
-            ./gradlew assembleDebug
-          fi
+          ./gradlew assembleRelease bundleRelease --stacktrace
+
+      - name: Build Debug APK
+        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
-        if: env.KEYSTORE_BASE64 != ''
+        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         with:
           name: nextseq-signed-release
           path: |
@@ -65,7 +92,7 @@ jobs:
             android/app/build/outputs/bundle/release/app-release.aab
 
       - uses: actions/upload-artifact@v4
-        if: env.KEYSTORE_BASE64 == ''
+        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
         with:
           name: nextseq-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
