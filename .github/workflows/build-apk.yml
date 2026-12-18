@@ -31,7 +31,6 @@ jobs:
           npx cap sync android
 
       - name: Decode signing keystore & wire release signing
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -39,6 +38,11 @@ jobs:
           KEY_KEY_PASSWORD: ${{ secrets.KEY_KEY_PASSWORD }}
         run: |
           set -e
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "NO_KEYSTORE=1" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "NO_KEYSTORE=0" >> "$GITHUB_ENV"
           printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > android/app/nextseq-release.keystore
           python3 - <<'PY'
           from pathlib import Path
@@ -46,9 +50,9 @@ jobs:
 
           gradle_path = Path("android/app/build.gradle")
           txt = gradle_path.read_text(encoding="utf-8")
-          alias = os.environ["KEY_ALIAS"]
-          store_pw = os.environ["KEY_STORE_PASSWORD"]
-          key_pw = os.environ["KEY_KEY_PASSWORD"]
+          alias = os.environ["KEY_ALIAS"].replace("\\", "\\\\").replace("'", "\\'")
+          store_pw = os.environ["KEY_STORE_PASSWORD"].replace("\\", "\\\\").replace("'", "\\'")
+          key_pw = os.environ["KEY_KEY_PASSWORD"].replace("\\", "\\\\").replace("'", "\\'")
 
           signing_block = f"""
           signingConfigs {{
@@ -70,21 +74,21 @@ jobs:
           PY
 
       - name: Build Signed Release APK & AAB
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.NO_KEYSTORE == '0'
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease bundleRelease --stacktrace
 
       - name: Build Debug APK
-        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        if: env.NO_KEYSTORE == '1'
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
 
       - uses: actions/upload-artifact@v4
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: env.NO_KEYSTORE == '0'
         with:
           name: nextseq-signed-release
           path: |
@@ -92,7 +96,7 @@ jobs:
             android/app/build/outputs/bundle/release/app-release.aab
 
       - uses: actions/upload-artifact@v4
-        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        if: env.NO_KEYSTORE == '1'
         with:
           name: nextseq-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
